@@ -1,6 +1,7 @@
 const { num, R, InputError } = require('../utils/validate');
 const U = require('../formulas/units');
 const K = require('../formulas/core');
+const { previewFor } = require('../formulas/calibration');
 const { fmt, fmtSigned } = require('../utils/format');
 const TC = require('../formulas/thermocouple');
 const PCTS = [0, 25, 50, 75, 100];
@@ -18,6 +19,7 @@ module.exports = {
       { key: 'l' + i, label: `As-left at ${p} %`, neg: true, optional: true },
     ]),
   ],
+  preview: (v) => previewFor(v, {}),
   compute(v) {
     const lrv = num(v, 'lrv', 'LRV'), urv = num(v, 'urv', 'URV'), tol = num(v, 'tol', 'Tolerance', { gt: 0 });
     if (lrv === urv) throw new InputError('URV must differ from LRV.');

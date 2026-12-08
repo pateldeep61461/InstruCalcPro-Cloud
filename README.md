@@ -65,3 +65,13 @@ The app does not claim compliance with any standard.
    `git init -b main && git add . && git commit -m "InstruCalc Pro" && git remote add origin <repo-url> && git push -u origin main`
 4. GitHub → Actions → "Build Android APK" (runs on push; or Run workflow). When green, download the `InstruCalc-Pro-apk` artifact, unzip, install the .apk (allow "install unknown apps").
 The CI APK is signed with Expo's default debug key: fine for personal installs, not for Google Play (use the EAS production profile for that).
+
+## Calibration Report (v1.2.0)
+Home → **Calibration Report** (also under Categories → Calibration).
+- Enter technician, engineer, plant, tag, range (LRV/URV + unit), model/serial, test equipment, dates (DD/MM/YYYY; due-date chips +6 m / +1 y / +2 y). Section, service, equipment and tolerance are optional.
+- **Transmitter**: fixed 0/25/50/75/100 % points, standard values pre-filled. **Pressure gauge**: any number of points (add/remove, or generate 5/6/11 even points).
+- Standard, Before and After columns each have their own unit (range unit, mA 4–20/0–20, V 1–5/0–10, % span, other pressure units). Errors are always in % of span.
+- Live error analysis: zero / span / linearity / combined / none, with direction and trim advice. Pattern threshold = 50 % of tolerance (0.25 % default if none entered).
+- **Create PDF + Excel report** builds both files on the phone (offline); then *Save both to a folder* or share either file. The draft auto-saves; the *New report* button keeps technician/engineer/plant/test equipment.
+- The 5-point test values also appear in the **5-Point Calibration** and **As-Found / As-Left** calculators once LRV/URV are entered.
+- Excel is written by a small built-in writer (`src/report/xlsx.js`), no extra library. Hysteresis (up/down runs) is not assessed.

@@ -1,6 +1,7 @@
 const { num, R, InputError } = require('../utils/validate');
 const U = require('../formulas/units');
 const K = require('../formulas/core');
+const { previewFor } = require('../formulas/calibration');
 const { fmt, fmtSigned } = require('../utils/format');
 const PCTS = [0, 25, 50, 75, 100];
 const fields = [
@@ -17,6 +18,7 @@ module.exports = {
   formula: 'Expected mA = base + % × (20 − base);  Error = Actual − Expected;  % span = Error / (20 − base) × 100',
   notes: ['Linear transmitters only. Enter the readings you measured; blank points are skipped.', 'PASS/FAIL uses the tolerance you enter, not a manufacturer specification.'],
   fields,
+  preview: (v) => previewFor(v, { signal: v.signal }),
   compute(v) {
     const base = v.signal === '0-20' ? 0 : 4, span = 20 - base;
     const lrv = num(v, 'lrv', 'LRV'), urv = num(v, 'urv', 'URV'), tol = num(v, 'tol', 'Tolerance', { gt: 0 });

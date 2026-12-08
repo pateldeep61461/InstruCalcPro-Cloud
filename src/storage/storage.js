@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const KEYS = { history: 'icp:history:v1', saved: 'icp:saved:v1', favs: 'icp:favs:v1', recents: 'icp:recents:v1', settings: 'icp:settings:v1' };
-export const DEFAULTS = { history: [], saved: [], favs: [], recents: [], settings: { theme: 'dark', sig: 6 } };
+const KEYS = { history: 'icp:history:v1', saved: 'icp:saved:v1', favs: 'icp:favs:v1', recents: 'icp:recents:v1', settings: 'icp:settings:v1', reportDraft: 'icp:reportDraft:v1' };
+export const DEFAULTS = { history: [], saved: [], favs: [], recents: [], settings: { theme: 'dark', sig: 6 }, reportDraft: null };
 
 /** Load one key; never throws. Returns { value, error }. */
 export async function load(name) {

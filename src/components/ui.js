@@ -102,8 +102,9 @@ export function Field({ spec, values, setValue, unitsFor, showChips }) {
         {spec.neg && !isText ? <Pressable onPress={toggleSign} accessibilityRole="button" accessibilityLabel={`Toggle sign for ${spec.label}`} style={[s.signBtn, { backgroundColor: t.surface2 }]}><Text style={{ color: t.text, fontSize: 18, fontWeight: '700' }}>±</Text></Pressable> : null}
         <TextInput
           value={String(values[spec.key] ?? '')} onChangeText={(x) => setValue(spec.key, isText ? x : x.replace(/[^0-9.,\-+eE]/g, ''))}
-          keyboardType={isText ? 'default' : 'decimal-pad'} inputMode={isText ? 'text' : 'decimal'} placeholder={isText ? 'e.g. bar' : '0'} placeholderTextColor={t.muted}
-          accessibilityLabel={spec.label} selectTextOnFocus style={[{ flex: 1, color: t.text, fontSize: 18, paddingVertical: 12 }, mono]}
+          keyboardType={isText ? 'default' : 'decimal-pad'} inputMode={isText ? 'text' : 'decimal'} placeholder={spec.placeholder !== undefined ? spec.placeholder : isText ? 'e.g. bar' : '0'} placeholderTextColor={t.muted}
+          multiline={!!spec.multiline} autoCapitalize={isText ? (spec.caps || 'none') : 'none'}
+          accessibilityLabel={spec.label} selectTextOnFocus={!isText} style={[{ flex: 1, color: t.text, fontSize: isText ? 16 : 18, paddingVertical: 12, minHeight: spec.multiline ? 72 : undefined, textAlignVertical: spec.multiline ? 'top' : 'center' }, isText ? null : mono]}
         />
         {unit ? <Text style={{ color: t.muted, fontSize: 14, paddingRight: 12 }}>{unit.label}</Text> : null}
       </View>

@@ -11,10 +11,11 @@ import HistoryScreen from './src/screens/HistoryScreen';
 import ConverterScreen from './src/screens/ConverterScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import AboutScreen from './src/screens/AboutScreen';
+import ReportScreen from './src/screens/ReportScreen';
 
 const TABS = [['Home', 'view-dashboard-outline', 'Home'], ['Converter', 'swap-horizontal', 'Convert'], ['History', 'history', 'History'], ['Settings', 'cog-outline', 'Settings']];
 const TAB_SCREENS = { Home: HomeScreen, Converter: ConverterScreen, History: HistoryScreen, Settings: SettingsScreen };
-const PUSHED = { Calculator: CalculatorScreen, Category: CategoryScreen, About: AboutScreen };
+const PUSHED = { Calculator: CalculatorScreen, Category: CategoryScreen, About: AboutScreen, Report: ReportScreen };
 
 function Shell() {
   const { theme: t, ready, storageError, dismissStorageError } = useApp(); const ins = useSafeAreaInsets();

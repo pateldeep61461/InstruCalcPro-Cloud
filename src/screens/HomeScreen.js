@@ -72,6 +72,13 @@ export default function HomeScreen({ nav }) {
       ) : (
         <>
           <LoopStrip />
+          <Pressable onPress={() => nav.push('Report')} accessibilityRole="button" accessibilityLabel="Create calibration report, PDF and Excel"
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? t.surface2 : t.blueSoft, borderColor: t.blue, borderWidth: 1, borderRadius: radius.lg, padding: 14 })}>
+            <Icon name="file-document-edit-outline" size={28} color={t.blue} />
+            <View style={{ flex: 1 }}><Text style={{ color: t.text, fontWeight: '800', fontSize: 15.5 }}>Calibration Report</Text>
+              <Text style={{ color: t.muted, fontSize: 12.5 }}>Record readings, see error type, export PDF + Excel</Text></View>
+            <Icon name="chevron-right" size={22} color={t.blue} />
+          </Pressable>
           {favs.length ? (<View style={{ gap: 10 }}><SectionTitle>Favourites</SectionTitle>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>{favs.map((c) => <CalcChip key={c.id} calc={c} onPress={() => open(c.id)} />)}</ScrollView></View>) : null}
           {recents.length ? (<View style={{ gap: 10 }}><SectionTitle>Recently used</SectionTitle>

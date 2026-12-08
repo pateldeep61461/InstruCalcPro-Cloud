@@ -40,8 +40,9 @@ export function AppProvider({ children }) {
     clearSaved: () => commit('saved', []),
     toggleFav: (id) => { const f = ref.current.favs; commit('favs', f.includes(id) ? f.filter((x) => x !== id) : [...f, id]); },
     touchRecent: (id) => commit('recents', [id, ...ref.current.recents.filter((x) => x !== id)].slice(0, MAX_RECENTS)),
+    setReportDraft: (d) => commit('reportDraft', d),
     setSetting: (k, v) => commit('settings', { ...ref.current.settings, [k]: v }),
-    resetAll: async () => { await wipe(['history', 'saved', 'favs', 'recents', 'settings']); ref.current = DEFAULTS; setData(DEFAULTS); },
+    resetAll: async () => { await wipe(['history', 'saved', 'favs', 'recents', 'settings', 'reportDraft']); ref.current = DEFAULTS; setData(DEFAULTS); },
     dismissStorageError: () => setStorageError(false),
   }), [commit]);
 

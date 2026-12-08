@@ -39,6 +39,7 @@ export default function CalculatorScreen({ id, inputs, nav }) {
       setError(e instanceof InputError ? e.message : 'Unexpected error: ' + (e && e.message ? e.message : 'calculation failed.'));
     }
   };
+  const preview = calc.preview ? calc.preview(values) : null;
   const reset = () => { setValues(defaultsFor(calc)); setOutcome(null); setError(null); };
   const text = outcome ? resultText(calc.title, outcome, sig) : '';
   const copy = async () => { try { await Clipboard.setStringAsync(text); flash('Copied to clipboard'); } catch (e) { flash('Copy failed'); } };
@@ -65,6 +66,16 @@ export default function CalculatorScreen({ id, inputs, nav }) {
           <Btn title="Calculate" icon="calculator-variant" onPress={run} style={{ flex: 2 }} />
         </View>
       </Card>
+
+      {preview ? (
+        <Card>
+          <Text style={{ color: t.muted, fontSize: 12.5, fontWeight: '600' }}>{preview.title}</Text>
+          <View style={{ flexDirection: 'row' }}>{preview.head.map((h, i) => <Text key={i} style={{ flex: 1, color: t.muted, fontSize: 12, fontWeight: '700' }}>{h}</Text>)}</View>
+          {preview.rows.map((r, i) => (
+            <View key={i} style={{ flexDirection: 'row' }}>{r.map((c, j) => <Text key={j} selectable style={[{ flex: 1, color: j === 0 ? t.muted : t.text, fontSize: 15, fontWeight: j === 1 ? '700' : '500' }, mono]}>{c}</Text>)}</View>
+          ))}
+        </Card>
+      ) : null}
 
       {error ? (
         <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={{ backgroundColor: t.dangerSoft, borderRadius: 16, padding: 14, flexDirection: 'row', gap: 10 }}>

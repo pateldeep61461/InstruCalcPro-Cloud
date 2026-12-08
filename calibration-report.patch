@@ -1,0 +1,1007 @@
+From 38043e1f5136992f4df40a2431c6b454ecf7696c Mon Sep 17 00:00:00 2001
+From: InstruCalc <dev@instrucalc.local>
+Date: Tue, 8 Dec 2026 05:23:16 +0000
+Subject: [PATCH] Add calibration report: PDF + Excel export, error-type
+ analysis, 5-point test values (v1.2.0)
+
+---
+ .github/workflows/build-apk.yml    |   2 +-
+ App.js                             |   3 +-
+ README.md                          |  10 ++
+ app.json                           |   4 +-
+ package.json                       |   5 +-
+ src/calculators/c06_fivePoint.js   |   2 +
+ src/calculators/c20_asFoundLeft.js |   2 +
+ src/components/ui.js               |   5 +-
+ src/context/AppContext.js          |   3 +-
+ src/formulas/calibration.js        | 197 ++++++++++++++++++++++++++
+ src/report/html.js                 |  37 +++++
+ src/report/xlsx.js                 | 107 ++++++++++++++
+ src/report/zip.js                  |  48 +++++++
+ src/screens/CalculatorScreen.js    |  11 ++
+ src/screens/CategoryScreen.js      |   3 +
+ src/screens/HomeScreen.js          |   7 +
+ src/screens/ReportScreen.js        | 218 +++++++++++++++++++++++++++++
+ src/storage/storage.js             |   4 +-
+ tests/calibration.test.js          |  84 +++++++++++
+ 19 files changed, 742 insertions(+), 10 deletions(-)
+ create mode 100644 src/formulas/calibration.js
+ create mode 100644 src/report/html.js
+ create mode 100644 src/report/xlsx.js
+ create mode 100644 src/report/zip.js
+ create mode 100644 src/screens/ReportScreen.js
+ create mode 100644 tests/calibration.test.js
+
+diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
+index 3fa41bd..b349d46 100644
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -13,7 +13,7 @@ jobs:
+         with: { node-version: 20 }
+       - uses: actions/setup-java@v4
+         with: { distribution: temurin, java-version: 17 }
+-      - run: npm install
++      - run: npm install --legacy-peer-deps
+       - run: npx expo install --fix
+       - run: npm test
+       - run: npx expo prebuild -p android --no-install
+diff --git a/App.js b/App.js
+index 1ce219d..96425a8 100644
+--- a/App.js
++++ b/App.js
+@@ -11,10 +11,11 @@ import HistoryScreen from './src/screens/HistoryScreen';
+ import ConverterScreen from './src/screens/ConverterScreen';
+ import SettingsScreen from './src/screens/SettingsScreen';
+ import AboutScreen from './src/screens/AboutScreen';
++import ReportScreen from './src/screens/ReportScreen';
+ 
+ const TABS = [['Home', 'view-dashboard-outline', 'Home'], ['Converter', 'swap-horizontal', 'Convert'], ['History', 'history', 'History'], ['Settings', 'cog-outline', 'Settings']];
+ const TAB_SCREENS = { Home: HomeScreen, Converter: ConverterScreen, History: HistoryScreen, Settings: SettingsScreen };
+-const PUSHED = { Calculator: CalculatorScreen, Category: CategoryScreen, About: AboutScreen };
++const PUSHED = { Calculator: CalculatorScreen, Category: CategoryScreen, About: AboutScreen, Report: ReportScreen };
+ 
+ function Shell() {
+   const { theme: t, ready, storageError, dismissStorageError } = useApp(); const ins = useSafeAreaInsets();
+diff --git a/README.md b/README.md
+index e661c23..e075dad 100644
+--- a/README.md
++++ b/README.md
+@@ -65,3 +65,13 @@ The app does not claim compliance with any standard.
+    `git init -b main && git add . && git commit -m "InstruCalc Pro" && git remote add origin <repo-url> && git push -u origin main`
+ 4. GitHub → Actions → "Build Android APK" (runs on push; or Run workflow). When green, download the `InstruCalc-Pro-apk` artifact, unzip, install the .apk (allow "install unknown apps").
+ The CI APK is signed with Expo's default debug key: fine for personal installs, not for Google Play (use the EAS production profile for that).
++
++## Calibration Report (v1.2.0)
++Home → **Calibration Report** (also under Categories → Calibration).
++- Enter technician, engineer, plant, tag, range (LRV/URV + unit), model/serial, test equipment, dates (DD/MM/YYYY; due-date chips +6 m / +1 y / +2 y). Section, service, equipment and tolerance are optional.
++- **Transmitter**: fixed 0/25/50/75/100 % points, standard values pre-filled. **Pressure gauge**: any number of points (add/remove, or generate 5/6/11 even points).
++- Standard, Before and After columns each have their own unit (range unit, mA 4–20/0–20, V 1–5/0–10, % span, other pressure units). Errors are always in % of span.
++- Live error analysis: zero / span / linearity / combined / none, with direction and trim advice. Pattern threshold = 50 % of tolerance (0.25 % default if none entered).
++- **Create PDF + Excel report** builds both files on the phone (offline); then *Save both to a folder* or share either file. The draft auto-saves; the *New report* button keeps technician/engineer/plant/test equipment.
++- The 5-point test values also appear in the **5-Point Calibration** and **As-Found / As-Left** calculators once LRV/URV are entered.
++- Excel is written by a small built-in writer (`src/report/xlsx.js`), no extra library. Hysteresis (up/down runs) is not assessed.
+diff --git a/app.json b/app.json
+index 31c61bb..325a964 100644
+--- a/app.json
++++ b/app.json
+@@ -2,7 +2,7 @@
+   "expo": {
+     "name": "InstruCalc Pro",
+     "slug": "instrucalc-pro",
+-    "version": "1.1.0",
++    "version": "1.2.0",
+     "orientation": "portrait",
+     "icon": "./assets/icon.png",
+     "userInterfaceStyle": "automatic",
+@@ -13,7 +13,7 @@
+     ],
+     "android": {
+       "package": "com.instrucalc.pro",
+-      "versionCode": 11,
++      "versionCode": 12,
+       "edgeToEdgeEnabled": true,
+       "softwareKeyboardLayoutMode": "resize",
+       "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#0A1628" },
+diff --git a/package.json b/package.json
+index 7d51071..ac6dd6d 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "instrucalc-pro",
+-  "version": "1.1.0",
++  "version": "1.2.0",
+   "private": true,
+   "main": "index.js",
+   "scripts": {
+@@ -15,7 +15,10 @@
+     "@react-native-async-storage/async-storage": "2.2.0",
+     "expo": "~54.0.0",
+     "expo-clipboard": "~8.0.7",
++    "expo-file-system": "*",
+     "expo-linear-gradient": "~15.0.7",
++    "expo-print": "*",
++    "expo-sharing": "*",
+     "expo-splash-screen": "~31.0.10",
+     "expo-status-bar": "~3.0.8",
+     "react": "19.1.0",
+diff --git a/src/calculators/c06_fivePoint.js b/src/calculators/c06_fivePoint.js
+index 5592f55..86ccbde 100644
+--- a/src/calculators/c06_fivePoint.js
++++ b/src/calculators/c06_fivePoint.js
+@@ -1,6 +1,7 @@
+ const { num, R, InputError } = require('../utils/validate');
+ const U = require('../formulas/units');
+ const K = require('../formulas/core');
++const { previewFor } = require('../formulas/calibration');
+ const { fmt, fmtSigned } = require('../utils/format');
+ const PCTS = [0, 25, 50, 75, 100];
+ const fields = [
+@@ -17,6 +18,7 @@ module.exports = {
+   formula: 'Expected mA = base + % × (20 − base);  Error = Actual − Expected;  % span = Error / (20 − base) × 100',
+   notes: ['Linear transmitters only. Enter the readings you measured; blank points are skipped.', 'PASS/FAIL uses the tolerance you enter, not a manufacturer specification.'],
+   fields,
++  preview: (v) => previewFor(v, { signal: v.signal }),
+   compute(v) {
+     const base = v.signal === '0-20' ? 0 : 4, span = 20 - base;
+     const lrv = num(v, 'lrv', 'LRV'), urv = num(v, 'urv', 'URV'), tol = num(v, 'tol', 'Tolerance', { gt: 0 });
+diff --git a/src/calculators/c20_asFoundLeft.js b/src/calculators/c20_asFoundLeft.js
+index 6790962..5f83261 100644
+--- a/src/calculators/c20_asFoundLeft.js
++++ b/src/calculators/c20_asFoundLeft.js
+@@ -1,6 +1,7 @@
+ const { num, R, InputError } = require('../utils/validate');
+ const U = require('../formulas/units');
+ const K = require('../formulas/core');
++const { previewFor } = require('../formulas/calibration');
+ const { fmt, fmtSigned } = require('../utils/format');
+ const TC = require('../formulas/thermocouple');
+ const PCTS = [0, 25, 50, 75, 100];
+@@ -18,6 +19,7 @@ module.exports = {
+       { key: 'l' + i, label: `As-left at ${p} %`, neg: true, optional: true },
+     ]),
+   ],
++  preview: (v) => previewFor(v, {}),
+   compute(v) {
+     const lrv = num(v, 'lrv', 'LRV'), urv = num(v, 'urv', 'URV'), tol = num(v, 'tol', 'Tolerance', { gt: 0 });
+     if (lrv === urv) throw new InputError('URV must differ from LRV.');
+diff --git a/src/components/ui.js b/src/components/ui.js
+index 2797458..673ccb1 100644
+--- a/src/components/ui.js
++++ b/src/components/ui.js
+@@ -102,8 +102,9 @@ export function Field({ spec, values, setValue, unitsFor, showChips }) {
+         {spec.neg && !isText ? <Pressable onPress={toggleSign} accessibilityRole="button" accessibilityLabel={`Toggle sign for ${spec.label}`} style={[s.signBtn, { backgroundColor: t.surface2 }]}><Text style={{ color: t.text, fontSize: 18, fontWeight: '700' }}>±</Text></Pressable> : null}
+         <TextInput
+           value={String(values[spec.key] ?? '')} onChangeText={(x) => setValue(spec.key, isText ? x : x.replace(/[^0-9.,\-+eE]/g, ''))}
+-          keyboardType={isText ? 'default' : 'decimal-pad'} inputMode={isText ? 'text' : 'decimal'} placeholder={isText ? 'e.g. bar' : '0'} placeholderTextColor={t.muted}
+-          accessibilityLabel={spec.label} selectTextOnFocus style={[{ flex: 1, color: t.text, fontSize: 18, paddingVertical: 12 }, mono]}
++          keyboardType={isText ? 'default' : 'decimal-pad'} inputMode={isText ? 'text' : 'decimal'} placeholder={spec.placeholder !== undefined ? spec.placeholder : isText ? 'e.g. bar' : '0'} placeholderTextColor={t.muted}
++          multiline={!!spec.multiline} autoCapitalize={isText ? (spec.caps || 'none') : 'none'}
++          accessibilityLabel={spec.label} selectTextOnFocus={!isText} style={[{ flex: 1, color: t.text, fontSize: isText ? 16 : 18, paddingVertical: 12, minHeight: spec.multiline ? 72 : undefined, textAlignVertical: spec.multiline ? 'top' : 'center' }, isText ? null : mono]}
+         />
+         {unit ? <Text style={{ color: t.muted, fontSize: 14, paddingRight: 12 }}>{unit.label}</Text> : null}
+       </View>
+diff --git a/src/context/AppContext.js b/src/context/AppContext.js
+index da44209..17fc3d1 100644
+--- a/src/context/AppContext.js
++++ b/src/context/AppContext.js
+@@ -40,8 +40,9 @@ export function AppProvider({ children }) {
+     clearSaved: () => commit('saved', []),
+     toggleFav: (id) => { const f = ref.current.favs; commit('favs', f.includes(id) ? f.filter((x) => x !== id) : [...f, id]); },
+     touchRecent: (id) => commit('recents', [id, ...ref.current.recents.filter((x) => x !== id)].slice(0, MAX_RECENTS)),
++    setReportDraft: (d) => commit('reportDraft', d),
+     setSetting: (k, v) => commit('settings', { ...ref.current.settings, [k]: v }),
+-    resetAll: async () => { await wipe(['history', 'saved', 'favs', 'recents', 'settings']); ref.current = DEFAULTS; setData(DEFAULTS); },
++    resetAll: async () => { await wipe(['history', 'saved', 'favs', 'recents', 'settings', 'reportDraft']); ref.current = DEFAULTS; setData(DEFAULTS); },
+     dismissStorageError: () => setStorageError(false),
+   }), [commit]);
+ 
+diff --git a/src/formulas/calibration.js b/src/formulas/calibration.js
+new file mode 100644
+index 0000000..99974f2
+--- /dev/null
++++ b/src/formulas/calibration.js
+@@ -0,0 +1,197 @@
++// Calibration-report maths: unit handling, % of span errors and error-pattern (zero / span / linearity) analysis.
++const { InputError, num } = require('../utils/validate');
++const U = require('./units');
++const { fmt } = require('../utils/format');
++
++const TX_PCTS = [0, 25, 50, 75, 100];
++const PRESSURE_KEYS = ['bar', 'kPa', 'psi', 'mbar', 'MPa', 'kgcm2', 'mmWC'];
++const RANGE_UNITS = [
++  ...PRESSURE_KEYS.map((k) => [k, U.PRESSURE.label[k]]),
++  ['degC', '°C'], ['degF', '°F'], ['m', 'm'], ['mm', 'mm'], ['pct', '%'], ['m3h', 'm³/h'], ['Lmin', 'L/min'], ['custom', 'Other…'],
++];
++const DEFAULT_TOL_FOR_PATTERNS = 0.25; // % of span, used only for error-pattern detection when no tolerance is entered
++
++const P = (s) => {
++  if (s === undefined || s === null) return null;
++  const t = String(s).trim().replace(',', '.');
++  if (t === '' || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return null;
++  const x = Number(t);
++  return Number.isFinite(x) ? x : null;
++};
++const isPressure = (k) => PRESSURE_KEYS.includes(k);
++const rangeKey = (inp) => (isPressure(inp.ru) ? inp.ru : null);
++const rangeLabel = (inp) => (inp.ru === 'custom' ? String(inp.ruCustom || '').trim() || 'units' : (RANGE_UNITS.find(([k]) => k === inp.ru) || ['', 'units'])[1]);
++
++/** Unit choices for the Standard / Before / After columns. */
++function columnUnits(inp) {
++  const o = [['range', rangeLabel(inp)], ['mA420', 'mA (4–20)'], ['mA020', 'mA (0–20)'], ['V15', 'V (1–5)'], ['V010', 'V (0–10)'], ['pctspan', '% of span']];
++  if (isPressure(inp.ru)) for (const [k, l] of U.PRESSURE.options) if (k !== inp.ru && PRESSURE_KEYS.includes(k)) o.push([k, l]);
++  return o;
++}
++const normUnit = (u, inp) => (columnUnits(inp).some(([k]) => k === u) ? u : 'range');
++const unitLabel = (u, inp) => (columnUnits(inp).find(([k]) => k === u) || ['', ''])[1];
++
++/** Ideal signal value at fraction 0..1 of span, in the chosen unit. */
++function idealValue(unit, frac, c) {
++  switch (unit) {
++    case 'range': return c.lrv + frac * (c.urv - c.lrv);
++    case 'mA420': return 4 + 16 * frac;
++    case 'mA020': return 20 * frac;
++    case 'V15': return 1 + 4 * frac;
++    case 'V010': return 10 * frac;
++    case 'pctspan': return 100 * frac;
++    default: return ((c.lrv + frac * (c.urv - c.lrv)) * U.PRESSURE.f[c.rk]) / U.PRESSURE.f[unit];
++  }
++}
++/** Convert a reading in `unit` to % of calibrated span. */
++function toPct(v, unit, c) {
++  switch (unit) {
++    case 'range': return ((v - c.lrv) / (c.urv - c.lrv)) * 100;
++    case 'mA420': return ((v - 4) / 16) * 100;
++    case 'mA020': return (v / 20) * 100;
++    case 'V15': return ((v - 1) / 4) * 100;
++    case 'V010': return (v / 10) * 100;
++    case 'pctspan': return v;
++    default: return ((((v * U.PRESSURE.f[unit]) / U.PRESSURE.f[c.rk]) - c.lrv) / (c.urv - c.lrv)) * 100;
++  }
++}
++
++/** 0/25/50/75/100 % test values for a range (used for the on-screen preview). */
++function testPoints(lrv, urv) {
++  return TX_PCTS.map((p) => ({ pct: p, value: lrv + (p / 100) * (urv - lrv), mA420: 4 + 0.16 * p, mA020: 0.2 * p, V15: 1 + 0.04 * p }));
++}
++/** Lenient preview table for calculators (returns null until LRV/URV are valid and different). */
++function previewFor(values, { signal } = {}) {
++  const lrv = P(values.lrv), urv = P(values.urv);
++  if (lrv === null || urv === null || lrv === urv) return null;
++  const unit = values.unit ? ` (${values.unit})` : '';
++  const withMa = signal === '4-20' || signal === '0-20';
++  return {
++    title: '5-point test values',
++    head: ['% span', 'Apply' + unit, ...(withMa ? ['Output mA'] : [])],
++    rows: testPoints(lrv, urv).map((r) => [r.pct + ' %', fmt(r.value, 6), ...(withMa ? [fmt(signal === '0-20' ? r.mA020 : r.mA420, 5)] : [])]),
++  };
++}
++
++/** Error-pattern detection on (x = % span applied, e = % span error) points. */
++function analyseErrors(points, tol) {
++  const th = 0.5 * (tol != null ? tol : DEFAULT_TOL_FOR_PATTERNS);
++  const p = [...points].sort((a, b) => a.x - b.x);
++  const out = { threshold: th, thresholdFromTolerance: tol != null, maxAbs: Math.max(...p.map((q) => Math.abs(q.e))), zero: null, span: null, linearity: null, types: [], notes: [] };
++  const sg = (x) => (x > 0 ? '+' : '') + x.toFixed(3);
++  const first = p[0], last = p[p.length - 1];
++  if (p.length < 2 || last.x - first.x < 1e-9) { out.notes.push('At least two different test points are needed to separate zero, span and linearity errors.'); return out; }
++  const slope = (last.e - first.e) / (last.x - first.x), line = (x) => first.e + slope * (x - first.x);
++  out.zero = line(0); out.span = line(100) - line(0);
++  if (p.length >= 3) {
++    let best = null;
++    for (const q of p.slice(1, -1)) { const r = q.e - line(q.x); if (!best || Math.abs(r) > Math.abs(best.r)) best = { r, x: q.x }; }
++    out.linearity = best;
++  } else out.notes.push('Linearity needs at least 3 points.');
++  if (first.x > 10 || last.x < 90) out.notes.push('Test points do not cover 0–100 % of span, so zero and span values are extrapolated.');
++  if (out.maxAbs <= th) {
++    out.types.push({ id: 'none', label: 'No significant error', text: `All errors are within ${th.toFixed(3)} % of span; no zero, span or linearity pattern is significant.`, hint: '' });
++    return out;
++  }
++  if (Math.abs(out.zero) > th) out.types.push({ id: 'zero', label: 'Zero error', value: out.zero, text: `Zero error ${sg(out.zero)} % of span: the instrument reads ${out.zero > 0 ? 'high' : 'low'} across the range (parallel shift).`, hint: 'Correct with the zero (LRV) trim.' });
++  if (Math.abs(out.span) > th) out.types.push({ id: 'span', label: 'Span error', value: out.span, text: `Span error ${sg(out.span)} % of span: error grows from 0 % to 100 % (${out.span > 0 ? 'gain too high' : 'gain too low'}).`, hint: 'Correct zero first, then the span (URV) trim.' });
++  if (out.linearity && Math.abs(out.linearity.r) > th) out.types.push({ id: 'linearity', label: 'Linearity error', value: out.linearity.r, text: `Linearity error ${sg(out.linearity.r)} % of span at ${fmt(out.linearity.x, 4)} % (mid-range reads ${out.linearity.r > 0 ? 'high' : 'low'} against the end-point line).`, hint: 'Zero/span trim cannot remove this; check the sensor, characterisation or consider replacement.' });
++  if (!out.types.length) out.types.push({ id: 'combined', label: 'Combined error', text: `No single component exceeds ${th.toFixed(3)} %, but the total error reaches ${out.maxAbs.toFixed(3)} %.`, hint: 'Re-check the standard, connections and repeat the test.' });
++  return out;
++}
++
++function normalise(inp) {
++  const lrv = num(inp, 'lrv', 'LRV'), urv = num(inp, 'urv', 'URV');
++  if (lrv === urv) throw new InputError('URV must differ from LRV.');
++  if (inp.ru === 'custom' && !String(inp.ruCustom || '').trim()) throw new InputError('Enter the range unit.');
++  return { lrv, urv, rk: rangeKey(inp), su: normUnit(inp.stdU, inp), bu: normUnit(inp.befU, inp), au: normUnit(inp.aftU, inp) };
++}
++
++/** Strict readings maths. Throws InputError for anything missing or invalid. */
++function computeReadings(inp) {
++  const c = normalise(inp);
++  const tol = num(inp, 'tol', 'Tolerance', { optional: true, gt: 0 });
++  const tx = inp.type !== 'pg', rows = [];
++  (inp.rows || []).forEach((r, i) => {
++    const n = i + 1, pct = tx ? TX_PCTS[i] : null;
++    if (tx && i >= TX_PCTS.length) return;
++    let s = num(r, 's', `Point ${n} standard signal`, { optional: true });
++    const b = num(r, 'b', `Point ${n} reading before adjustment`, { optional: true });
++    const a = num(r, 'a', `Point ${n} reading after adjustment`, { optional: true });
++    if (!tx && s === null && b === null && a === null) return;
++    if (tx && s === null) s = idealValue(c.su, pct / 100, c);
++    if (s === null) throw new InputError(`Point ${n}: enter the standard signal.`);
++    if (b === null) throw new InputError(`Point ${n}${tx ? ` (${pct} %)` : ''}: enter the reading before adjustment.`);
++    const sp = toPct(s, c.su, c), bp = toPct(b, c.bu, c), ap = a === null ? null : toPct(a, c.au, c);
++    rows.push({ n, pct: tx ? pct : sp, std: s, stdPct: sp, bef: b, befPct: bp, befErr: bp - sp, aft: a, aftPct: ap, aftErr: ap === null ? null : ap - sp });
++  });
++  if (rows.length < 2) throw new InputError('Enter at least two calibration points.');
++  const withAfter = rows.filter((r) => r.aft !== null).length;
++  if (withAfter > 0 && withAfter < rows.length) throw new InputError('Enter the reading after adjustment for every point, or leave all of them empty if no adjustment was made.');
++  const pass = (e) => (tol === null ? null : Math.abs(e) <= tol + 1e-9);
++  rows.forEach((r) => { r.befPass = pass(r.befErr); r.aftPass = r.aftErr === null ? null : pass(r.aftErr); });
++  const summary = (key) => {
++    let worst = rows[0]; for (const r of rows) if (Math.abs(r[key]) > Math.abs(worst[key])) worst = r;
++    return { maxErr: worst[key], atN: worst.n, pass: pass(worst[key]), analysis: analyseErrors(rows.map((r) => ({ x: r.stdPct, e: r[key] })), tol) };
++  };
++  return { c, tol, rows, before: summary('befErr'), after: withAfter ? summary('aftErr') : null };
++}
++
++const pad = (n) => String(n).padStart(2, '0');
++function parseDate(s, label) {
++  const m = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(String(s || '').trim());
++  if (!m) throw new InputError(`${label} must be in DD/MM/YYYY format.`);
++  const d = +m[1], mo = +m[2], y = +m[3], dt = new Date(Date.UTC(y, mo - 1, d));
++  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) throw new InputError(`${label} is not a real calendar date.`);
++  return { ms: dt.getTime(), text: `${pad(d)}/${pad(mo)}/${y}` };
++}
++const todayText = (now = new Date()) => `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
++/** Add whole months to a DD/MM/YYYY string (clamps to month end); returns '' if the input is not a valid date. */
++function addMonths(s, months) {
++  let d; try { d = parseDate(s, 'Date'); } catch (e) { return ''; }
++  const dt = new Date(d.ms), y = dt.getUTCFullYear(), m = dt.getUTCMonth(), day = dt.getUTCDate();
++  const t = new Date(Date.UTC(y, m + months, 1)), last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
++  return `${pad(Math.min(day, last))}/${pad(t.getUTCMonth() + 1)}/${t.getUTCFullYear()}`;
++}
++
++/** Full validation + report model used by the PDF and Excel builders. */
++function computeReport(inp) {
++  const txt = (key, label, optional) => { const s = String(inp[key] == null ? '' : inp[key]).trim(); if (!s && !optional) throw new InputError(`${label} is required.`); return s; };
++  const meta = {
++    tech: txt('tech', 'Technician name'), eng: txt('eng', 'Engineer in charge'),
++    plant: txt('plant', 'Plant'), section: txt('section', 'Section', true), service: txt('service', 'Service', true), tag: txt('tag', 'Instrument tag no.'),
++    model: txt('model', 'Model no. (enter N/A if not applicable)'), serial: txt('serial', 'Serial no. (enter N/A if not applicable)'),
++    equipment: txt('equip', 'Equipment', true), testEq: txt('testEq', 'Test equipment'),
++  };
++  const cal = parseDate(inp.calDate, 'Calibration date'), due = parseDate(inp.dueDate, 'Calibration due date');
++  if (due.ms < cal.ms) throw new InputError('Calibration due date must be on or after the calibration date.');
++  const r = computeReadings(inp), unit = rangeLabel(inp);
++  const warnings = [];
++  if (r.before.analysis.notes.length) warnings.push(...r.before.analysis.notes);
++  return {
++    title: 'Calibration Report', meta: { ...meta, calDate: cal.text, dueDate: due.text, typeLabel: inp.type === 'pg' ? 'Pressure gauge / variable-point instrument' : 'Transmitter (5-point)' },
++    range: { lrv: r.c.lrv, urv: r.c.urv, unit, text: `${fmt(r.c.lrv, 6)} to ${fmt(r.c.urv, 6)} ${unit}` },
++    tol: r.tol, units: { std: unitLabel(r.c.su, inp), bef: unitLabel(r.c.bu, inp), aft: unitLabel(r.c.au, inp) },
++    rows: r.rows, before: r.before, after: r.after, warnings,
++  };
++}
++
++/** { lrv, urv, rk } when the range is valid, else null. */
++function rangeContext(inp) {
++  const lrv = P(inp.lrv), urv = P(inp.urv);
++  return lrv === null || urv === null || lrv === urv ? null : { lrv, urv, rk: rangeKey(inp) };
++}
++
++/** Permissive per-row preview used while typing (never throws). */
++function liveRows(inp) {
++  const lrv = P(inp.lrv), urv = P(inp.urv);
++  if (lrv === null || urv === null || lrv === urv) return null;
++  const c = { lrv, urv, rk: rangeKey(inp) }, su = normUnit(inp.stdU, inp), bu = normUnit(inp.befU, inp), au = normUnit(inp.aftU, inp);
++  return (inp.rows || []).map((r, i) => {
++    const ideal = inp.type !== 'pg' ? idealValue(su, (TX_PCTS[i] || 0) / 100, c) : null;
++    const s = P(r.s) !== null ? P(r.s) : ideal, b = P(r.b), a = P(r.a), sp = s === null ? null : toPct(s, su, c);
++    return { ideal, befErr: b !== null && sp !== null ? toPct(b, bu, c) - sp : null, aftErr: a !== null && sp !== null ? toPct(a, au, c) - sp : null };
++  });
++}
++
++module.exports = { rangeContext, TX_PCTS, RANGE_UNITS, rangeLabel, columnUnits, normUnit, unitLabel, idealValue, toPct, testPoints, previewFor, analyseErrors, computeReadings, computeReport, liveRows, parseDate, todayText, addMonths, P };
+diff --git a/src/report/html.js b/src/report/html.js
+new file mode 100644
+index 0000000..626662c
+--- /dev/null
++++ b/src/report/html.js
+@@ -0,0 +1,37 @@
++// A4 HTML for expo-print → PDF.
++const { fmt } = require('../utils/format');
++const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
++const n4 = (x) => (x === null || x === undefined ? '—' : String(Number(x.toFixed(4))));
++const e3 = (x) => (x === null || x === undefined ? '—' : (x > 0 ? '+' : '') + x.toFixed(3));
++
++function buildHtml(rep) {
++  const m = rep.meta, th = rep.before.analysis;
++  const kv = (k, v) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`;
++  const cls = (p) => (p === null || p === undefined ? '' : p ? 'ok' : 'bad');
++  const verdict = (p) => (p === null ? 'Tolerance not entered' : p ? 'PASS' : 'FAIL');
++  const analysis = (title, s) => `<div class="an"><h3>${title}</h3><p class="${cls(s.pass)}"><b>Max error ${e3(s.maxErr)} % of span</b> (point ${s.atN}) — ${verdict(s.pass)}</p><ul>${s.analysis.types.map((t) => `<li><b>${esc(t.label)}.</b> ${esc(t.text)}${t.hint ? ` <i>${esc(t.hint)}</i>` : ''}</li>`).join('')}</ul></div>`;
++  return `<!doctype html><html><head><meta charset="utf-8"><style>
++  @page { size: A4; margin: 14mm; }
++  body { font-family: Helvetica, Arial, sans-serif; color: #0a1628; font-size: 11px; margin: 0; }
++  .band { background: #0a1628; color: #fff; padding: 14px 16px; border-radius: 6px; }
++  .band h1 { margin: 0; font-size: 20px; letter-spacing: 1px; } .band p { margin: 3px 0 0; color: #9aaecb; font-size: 11px; }
++  h2 { font-size: 12px; background: #e8eef7; padding: 5px 8px; margin: 14px 0 6px; border-left: 4px solid #1f6feb; }
++  table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #9fb0c8; padding: 5px 7px; text-align: left; vertical-align: top; }
++  .kv th { width: 30%; background: #f2f6fb; } .grid th { background: #1f3a63; color: #fff; text-align: center; font-size: 10px; } .grid td { text-align: center; }
++  td.ok { background: #d5f5e3; font-weight: bold; } td.bad { background: #fadbd8; font-weight: bold; } p.ok { color: #0a7a52; } p.bad { color: #b3261e; }
++  .an { margin-top: 6px; } .an h3 { font-size: 11px; margin: 6px 0 2px; } .an ul { margin: 2px 0 0 16px; padding: 0; } .an p { margin: 2px 0; }
++  .note { font-size: 9px; color: #55657f; margin-top: 8px; } .sign { margin-top: 26px; display: flex; gap: 24px; } .sign div { flex: 1; border-top: 1px solid #0a1628; padding-top: 4px; font-size: 10px; }
++  </style></head><body>
++  <div class="band"><h1>CALIBRATION REPORT</h1><p>${esc(m.plant)} · Tag ${esc(m.tag)} · ${esc(m.calDate)}</p></div>
++  <h2>Instrument data</h2>
++  <table class="kv">${kv('Plant', m.plant)}${kv('Section', m.section || '—')}${kv('Service', m.service || '—')}${kv('Instrument tag no.', m.tag)}${kv('Instrument type', m.typeLabel)}${kv('Range (LRV to URV)', rep.range.text)}${kv('Model no. / Serial no.', `${m.model} / ${m.serial}`)}${kv('Equipment', m.equipment || '—')}${kv('Tolerance', rep.tol === null ? '—' : `± ${fmt(rep.tol, 5)} % of span`)}${kv('Calibration date', m.calDate)}${kv('Calibration due date', m.dueDate)}${kv('Test equipment', m.testEq)}</table>
++  <h2>Calibrating person</h2><table class="kv">${kv('Technician', m.tech)}${kv('Engineer in charge', m.eng)}</table>
++  <h2>Calibration readings</h2>
++  <table class="grid"><tr><th>Point</th><th>% of span</th><th>Standard signal<br>(${esc(rep.units.std)})</th><th>Inst. reading<br>BEFORE adjustment<br>(${esc(rep.units.bef)})</th><th>Inst. reading<br>AFTER adjustment<br>(${esc(rep.units.aft)})</th><th>Error BEFORE<br>(% of span)</th><th>Error AFTER<br>(% of span)</th></tr>
++  ${rep.rows.map((x) => `<tr><td>${x.n}</td><td>${n4(x.stdPct)}</td><td>${n4(x.std)}</td><td>${n4(x.bef)}</td><td>${x.aft === null ? '—' : n4(x.aft)}</td><td class="${cls(x.befPass)}">${e3(x.befErr)}</td><td class="${cls(x.aftPass)}">${e3(x.aftErr)}</td></tr>`).join('')}</table>
++  <h2>Result &amp; error analysis</h2>${analysis('Before adjustment', rep.before)}${rep.after ? analysis('After adjustment', rep.after) : '<p class="note">No adjustment readings entered.</p>'}
++  <p class="note">Error % = (instrument reading − standard) ÷ span × 100, with every value converted to % of span. Error-type detection uses the end-point zero and span and the largest mid-range deviation; threshold ${th.threshold.toFixed(3)} % of span (${th.thresholdFromTolerance ? '50 % of the tolerance' : 'default, since no tolerance was entered'}). Hysteresis is not assessed.</p>
++  <div class="sign"><div>Calibrated by (sign &amp; date)<br>${esc(m.tech)}</div><div>Checked / approved by (sign &amp; date)<br>${esc(m.eng)}</div></div>
++  </body></html>`;
++}
++module.exports = { buildHtml };
+diff --git a/src/report/xlsx.js b/src/report/xlsx.js
+new file mode 100644
+index 0000000..6fa13cf
+--- /dev/null
++++ b/src/report/xlsx.js
+@@ -0,0 +1,107 @@
++// Builds a formatted .xlsx (SpreadsheetML) for the calibration report, with no third-party libraries.
++const { zipStore, utf8 } = require('./zip');
++const { fmt } = require('../utils/format');
++
++const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
++const col = (n) => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
++// cell styles (cellXfs index)
++const S = { def: 0, title: 1, label: 2, value: 3, head: 4, cell: 5, pass: 6, fail: 7, note: 8, section: 9, big: 10, sign: 11 };
++
++class Sheet {
++  constructor() { this.rows = {}; this.merges = []; this.heights = {}; }
++  set(r, c, v, s = S.def) { (this.rows[r] = this.rows[r] || {})[c] = { v, s }; }
++  merge(r, c1, c2, v, s) { this.set(r, c1, v, s); for (let c = c1 + 1; c <= c2; c++) this.set(r, c, null, s); this.merges.push(`${col(c1)}${r}:${col(c2)}${r}`); }
++  xml(widths) {
++    const rowNums = Object.keys(this.rows).map(Number).sort((a, b) => a - b);
++    const sd = rowNums.map((r) => {
++      const cells = Object.keys(this.rows[r]).map(Number).sort((a, b) => a - b).map((c) => {
++        const { v, s } = this.rows[r][c], ref = col(c) + r;
++        if (v === null || v === undefined || v === '') return `<c r="${ref}" s="${s}"/>`;
++        if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
++        return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
++      }).join('');
++      const h = this.heights[r];
++      return `<row r="${r}"${h ? ` ht="${h}" customHeight="1"` : ''}>${cells}</row>`;
++    }).join('');
++    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
++      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
++      `<sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18"/>` +
++      `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
++      `<sheetData>${sd}</sheetData><mergeCells count="${this.merges.length}">${this.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` +
++      '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
++  }
++}
++
++const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
++  '<fonts count="6"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>' +
++  '<font><b/><sz val="18"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF55657F"/><name val="Calibri"/></font><font><b/><sz val="13"/><color rgb="FF0A1628"/><name val="Calibri"/></font></fonts>' +
++  '<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
++  '<fill><patternFill patternType="solid"><fgColor rgb="FF1F3A63"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EEF7"/><bgColor indexed="64"/></patternFill></fill>' +
++  '<fill><patternFill patternType="solid"><fgColor rgb="FFD5F5E3"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFADBD8"/><bgColor indexed="64"/></patternFill></fill>' +
++  '<fill><patternFill patternType="solid"><fgColor rgb="FF0A1628"/><bgColor indexed="64"/></patternFill></fill></fills>' +
++  '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF9FB0C8"/></left><right style="thin"><color rgb="FF9FB0C8"/></right><top style="thin"><color rgb="FF9FB0C8"/></top><bottom style="thin"><color rgb="FF9FB0C8"/></bottom><diagonal/></border></borders>' +
++  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12">' +
++  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
++  '<xf numFmtId="0" fontId="3" fillId="6" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
++  '<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
++  '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
++  '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' +
++  '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
++  '<xf numFmtId="0" fontId="1" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
++  '<xf numFmtId="0" fontId="1" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
++  '<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
++  '<xf numFmtId="0" fontId="5" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
++  '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
++  '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="bottom"/></xf></cellXfs>' +
++  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
++
++const n4 = (x) => (x === null || x === undefined ? '' : Number(x.toFixed(4)));
++const e3 = (x) => (x === null || x === undefined ? '' : Number(x.toFixed(3)));
++
++function buildXlsx(rep) {
++  const sh = new Sheet(); let r = 1;
++  const COLS = 7;
++  sh.merge(r, 0, COLS - 1, 'CALIBRATION REPORT', S.title); sh.heights[r] = 34; r += 2;
++  const info = (label, value) => { sh.merge(r, 0, 1, label, S.label); sh.merge(r, 2, COLS - 1, value, S.value); r++; };
++  const m = rep.meta;
++  sh.merge(r, 0, COLS - 1, 'Instrument data', S.section); r++;
++  info('Plant', m.plant); info('Section', m.section || '—'); info('Service', m.service || '—'); info('Instrument tag no.', m.tag);
++  info('Instrument type', m.typeLabel); info('Range (LRV to URV)', rep.range.text); info('Model no.', m.model); info('Serial no.', m.serial);
++  info('Equipment', m.equipment || '—'); info('Tolerance', rep.tol === null ? '—' : `± ${fmt(rep.tol, 5)} % of span`);
++  info('Calibration date', m.calDate); info('Calibration due date', m.dueDate); info('Test equipment', m.testEq);
++  r++; sh.merge(r, 0, COLS - 1, 'Calibrating person', S.section); r++;
++  info('Technician', m.tech); info('Engineer in charge', m.eng);
++  r++; sh.merge(r, 0, COLS - 1, 'Calibration readings', S.section); r++;
++  ['Point', '% of span', `Standard signal (${rep.units.std})`, `Inst. reading BEFORE adjustment (${rep.units.bef})`, `Inst. reading AFTER adjustment (${rep.units.aft})`, 'Error BEFORE (% of span)', 'Error AFTER (% of span)']
++    .forEach((h, c) => sh.set(r, c, h, S.head));
++  sh.heights[r] = 48; r++;
++  for (const x of rep.rows) {
++    sh.set(r, 0, x.n, S.cell); sh.set(r, 1, n4(x.stdPct), S.cell); sh.set(r, 2, n4(x.std), S.cell); sh.set(r, 3, n4(x.bef), S.cell);
++    sh.set(r, 4, x.aft === null ? '—' : n4(x.aft), S.cell);
++    sh.set(r, 5, e3(x.befErr), x.befPass === null ? S.cell : x.befPass ? S.pass : S.fail);
++    sh.set(r, 6, x.aftErr === null ? '—' : e3(x.aftErr), x.aftPass === null || x.aftPass === undefined ? S.cell : x.aftPass ? S.pass : S.fail);
++    r++;
++  }
++  r++; sh.merge(r, 0, COLS - 1, 'Result summary', S.section); r++;
++  const verdict = (p) => (p === null ? 'Tolerance not entered' : p ? 'PASS' : 'FAIL');
++  info('Max error before adjustment', `${e3(rep.before.maxErr)} % of span (point ${rep.before.atN}) — ${verdict(rep.before.pass)}`);
++  if (rep.after) info('Max error after adjustment', `${e3(rep.after.maxErr)} % of span (point ${rep.after.atN}) — ${verdict(rep.after.pass)}`);
++  const typeLines = (a) => a.analysis.types.map((t) => t.text + (t.hint ? ' ' + t.hint : '')).join('  |  ');
++  info('Error type (before adjustment)', typeLines(rep.before)); sh.heights[r - 1] = 20 + 15 * Math.floor(typeLines(rep.before).length / 70);
++  if (rep.after) { info('Error type (after adjustment)', typeLines(rep.after)); sh.heights[r - 1] = 20 + 15 * Math.floor(typeLines(rep.after).length / 70); }
++  const th = rep.before.analysis;
++  sh.merge(r, 0, COLS - 1, `Error % = (instrument reading − standard) / span × 100, both converted to % of span. Error-type detection uses end-point zero/span and mid-range deviation; threshold ${th.threshold.toFixed(3)} % of span (${th.thresholdFromTolerance ? '50 % of tolerance' : 'default, as no tolerance was entered'}). Hysteresis is not assessed.`, S.note); sh.heights[r] = 44; r += 2;
++  sh.merge(r, 0, 2, 'Calibrated by (sign & date):', S.label); sh.merge(r, 3, COLS - 1, '', S.value); sh.heights[r] = 34; r++;
++  sh.merge(r, 0, 2, 'Checked / approved by (sign & date):', S.label); sh.merge(r, 3, COLS - 1, '', S.value); sh.heights[r] = 34;
++
++  const files = [
++    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
++    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
++    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Calibration Report" sheetId="1" r:id="rId1"/></sheets></workbook>'],
++    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
++    ['xl/styles.xml', STYLES],
++    ['xl/worksheets/sheet1.xml', sh.xml([9, 11, 20, 24, 24, 18, 18])],
++  ];
++  return zipStore(files.map(([name, xml]) => ({ name, data: utf8(xml) })));
++}
++module.exports = { buildXlsx };
+diff --git a/src/report/zip.js b/src/report/zip.js
+new file mode 100644
+index 0000000..2908d3f
+--- /dev/null
++++ b/src/report/zip.js
+@@ -0,0 +1,48 @@
++// Minimal dependency-free ZIP (store method) + UTF-8 + base64 helpers, used to write .xlsx files on-device.
++let TABLE = null;
++function crc32(bytes) {
++  if (!TABLE) { TABLE = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; TABLE[n] = c >>> 0; } }
++  let crc = 0xffffffff;
++  for (let i = 0; i < bytes.length; i++) crc = TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
++  return (crc ^ 0xffffffff) >>> 0;
++}
++function utf8(str) {
++  const out = [];
++  for (let i = 0; i < str.length; i++) {
++    let c = str.charCodeAt(i);
++    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) { const d = str.charCodeAt(i + 1); if (d >= 0xdc00 && d <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i++; } }
++    if (c < 0x80) out.push(c);
++    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
++    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
++    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
++  }
++  return Uint8Array.from(out);
++}
++const u16 = (n) => [n & 255, (n >>> 8) & 255];
++const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
++/** files: [{ name: string, data: Uint8Array }] → Uint8Array (.zip) */
++function zipStore(files) {
++  const parts = [], central = []; let offset = 0;
++  for (const f of files) {
++    const name = utf8(f.name), crc = crc32(f.data), size = f.data.length;
++    const local = Uint8Array.from([...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(33), ...u32(crc), ...u32(size), ...u32(size), ...u16(name.length), ...u16(0)]);
++    parts.push(local, name, f.data);
++    central.push(Uint8Array.from([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(33), ...u32(crc), ...u32(size), ...u32(size), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset)]), name);
++    offset += local.length + name.length + size;
++  }
++  const cdSize = central.reduce((a, b) => a + b.length, 0);
++  const end = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(cdSize), ...u32(offset), ...u16(0)]);
++  const all = [...parts, ...central, end], out = new Uint8Array(all.reduce((a, b) => a + b.length, 0)); let p = 0;
++  for (const a of all) { out.set(a, p); p += a.length; }
++  return out;
++}
++const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
++function toBase64(bytes) {
++  let out = '';
++  for (let i = 0; i < bytes.length; i += 3) {
++    const a = bytes[i], b = bytes[i + 1] || 0, c = bytes[i + 2] || 0;
++    out += B64[a >> 2] + B64[((a & 3) << 4) | (b >> 4)] + (i + 1 < bytes.length ? B64[((b & 15) << 2) | (c >> 6)] : '=') + (i + 2 < bytes.length ? B64[c & 63] : '=');
++  }
++  return out;
++}
++module.exports = { crc32, utf8, zipStore, toBase64 };
+diff --git a/src/screens/CalculatorScreen.js b/src/screens/CalculatorScreen.js
+index 2cb6028..8538755 100644
+--- a/src/screens/CalculatorScreen.js
++++ b/src/screens/CalculatorScreen.js
+@@ -39,6 +39,7 @@ export default function CalculatorScreen({ id, inputs, nav }) {
+       setError(e instanceof InputError ? e.message : 'Unexpected error: ' + (e && e.message ? e.message : 'calculation failed.'));
+     }
+   };
++  const preview = calc.preview ? calc.preview(values) : null;
+   const reset = () => { setValues(defaultsFor(calc)); setOutcome(null); setError(null); };
+   const text = outcome ? resultText(calc.title, outcome, sig) : '';
+   const copy = async () => { try { await Clipboard.setStringAsync(text); flash('Copied to clipboard'); } catch (e) { flash('Copy failed'); } };
+@@ -66,6 +67,16 @@ export default function CalculatorScreen({ id, inputs, nav }) {
+         </View>
+       </Card>
+ 
++      {preview ? (
++        <Card>
++          <Text style={{ color: t.muted, fontSize: 12.5, fontWeight: '600' }}>{preview.title}</Text>
++          <View style={{ flexDirection: 'row' }}>{preview.head.map((h, i) => <Text key={i} style={{ flex: 1, color: t.muted, fontSize: 12, fontWeight: '700' }}>{h}</Text>)}</View>
++          {preview.rows.map((r, i) => (
++            <View key={i} style={{ flexDirection: 'row' }}>{r.map((c, j) => <Text key={j} selectable style={[{ flex: 1, color: j === 0 ? t.muted : t.text, fontSize: 15, fontWeight: j === 1 ? '700' : '500' }, mono]}>{c}</Text>)}</View>
++          ))}
++        </Card>
++      ) : null}
++
+       {error ? (
+         <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={{ backgroundColor: t.dangerSoft, borderRadius: 16, padding: 14, flexDirection: 'row', gap: 10 }}>
+           <Icon name="alert-circle-outline" size={22} color={t.danger} /><Text style={{ color: t.danger, flex: 1, fontSize: 14.5 }}>{error}</Text>
+diff --git a/src/screens/CategoryScreen.js b/src/screens/CategoryScreen.js
+index 2c43ce2..3f8fe31 100644
+--- a/src/screens/CategoryScreen.js
++++ b/src/screens/CategoryScreen.js
+@@ -2,10 +2,13 @@ import React from 'react';
+ import { Screen, Header, CalcRow } from '../components/ui';
+ import { CALCULATORS, CATEGORIES } from '../calculators';
+ 
++const REPORT = { title: 'Calibration Report', desc: 'Instrument calibration certificate — export PDF + Excel', icon: 'file-document-edit-outline' };
++
+ export default function CategoryScreen({ id, nav }) {
+   const cat = CATEGORIES.find((c) => c.id === id);
+   return (
+     <Screen header={<Header title={cat.title} onBack={nav.pop} />}>
++      {id === 'calibration' ? <CalcRow calc={REPORT} onPress={() => nav.push('Report')} /> : null}
+       {CALCULATORS.filter((c) => c.category === id).map((c) => <CalcRow key={c.id} calc={c} onPress={() => nav.push('Calculator', { id: c.id })} />)}
+     </Screen>
+   );
+diff --git a/src/screens/HomeScreen.js b/src/screens/HomeScreen.js
+index 54a9b5c..98c5e46 100644
+--- a/src/screens/HomeScreen.js
++++ b/src/screens/HomeScreen.js
+@@ -72,6 +72,13 @@ export default function HomeScreen({ nav }) {
+       ) : (
+         <>
+           <LoopStrip />
++          <Pressable onPress={() => nav.push('Report')} accessibilityRole="button" accessibilityLabel="Create calibration report, PDF and Excel"
++            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? t.surface2 : t.blueSoft, borderColor: t.blue, borderWidth: 1, borderRadius: radius.lg, padding: 14 })}>
++            <Icon name="file-document-edit-outline" size={28} color={t.blue} />
++            <View style={{ flex: 1 }}><Text style={{ color: t.text, fontWeight: '800', fontSize: 15.5 }}>Calibration Report</Text>
++              <Text style={{ color: t.muted, fontSize: 12.5 }}>Record readings, see error type, export PDF + Excel</Text></View>
++            <Icon name="chevron-right" size={22} color={t.blue} />
++          </Pressable>
+           {favs.length ? (<View style={{ gap: 10 }}><SectionTitle>Favourites</SectionTitle>
+             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>{favs.map((c) => <CalcChip key={c.id} calc={c} onPress={() => open(c.id)} />)}</ScrollView></View>) : null}
+           {recents.length ? (<View style={{ gap: 10 }}><SectionTitle>Recently used</SectionTitle>
+diff --git a/src/screens/ReportScreen.js b/src/screens/ReportScreen.js
+new file mode 100644
+index 0000000..e1990e7
+--- /dev/null
++++ b/src/screens/ReportScreen.js
+@@ -0,0 +1,218 @@
++import React, { useEffect, useMemo, useState } from 'react';
++import { Alert, Pressable, Text, TextInput, View } from 'react-native';
++import * as Print from 'expo-print';
++import * as Sharing from 'expo-sharing';
++import * as FileSystem from 'expo-file-system/legacy';
++import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
++import { Screen, Header, Card, Btn, Chip, Field, SectionTitle, IconBtn, useTheme } from '../components/ui';
++import { useApp } from '../context/AppContext';
++import * as C from '../formulas/calibration';
++import { buildHtml } from '../report/html';
++import { buildXlsx } from '../report/xlsx';
++import { toBase64 } from '../report/zip';
++import { InputError } from '../utils/validate';
++import { fmt } from '../utils/format';
++import { mono, radius } from '../constants/theme';
++
++const emptyRows = (n) => Array.from({ length: n }, () => ({ s: '', b: '', a: '' }));
++const blank = () => ({
++  type: 'tx', tech: '', eng: '', plant: '', section: '', service: '', tag: '', lrv: '', urv: '', ru: 'bar', ruCustom: '', model: '', serial: '', equip: '', tol: '',
++  calDate: C.todayText(), dueDate: '', testEq: '', stdU: 'range', befU: 'range', aftU: 'range', rows: emptyRows(5),
++});
++const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
++const safe = (s) => String(s).replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'instrument';
++const sg = (x) => (x === null || x === undefined ? '—' : (x > 0 ? '+' : '') + x.toFixed(3) + ' %');
++
++function Cell({ label, value, onChange, placeholder }) {
++  const t = useTheme();
++  return (
++    <View style={{ flex: 1, gap: 4 }}>
++      <Text style={{ color: t.muted, fontSize: 11.5, fontWeight: '600' }} numberOfLines={1}>{label}</Text>
++      <TextInput value={value} onChangeText={(x) => onChange(x.replace(/[^0-9.,\-+eE]/g, ''))} keyboardType="decimal-pad" inputMode="decimal" placeholder={placeholder || '—'} placeholderTextColor={t.muted}
++        accessibilityLabel={label} style={[{ backgroundColor: t.bg, borderColor: t.border, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 10, color: t.text, fontSize: 16 }, mono]} />
++    </View>
++  );
++}
++const UnitRow = ({ title, value, options, onPick }) => (
++  <View style={{ gap: 6 }}><Text style={{ fontSize: 13, fontWeight: '600', color: useTheme().muted }}>{title}</Text>
++    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{options.map(([k, l]) => <Chip key={k} label={l} active={value === k} onPress={() => onPick(k)} />)}</View></View>
++);
++
++export default function ReportScreen({ nav }) {
++  const t = useTheme(); const app = useApp();
++  const [f, setF] = useState(() => ({ ...blank(), ...(app.reportDraft || {}) }));
++  const [error, setError] = useState(null); const [busy, setBusy] = useState(false); const [files, setFiles] = useState(null); const [msg, setMsg] = useState('');
++
++  useEffect(() => { const id = setTimeout(() => app.setReportDraft(f), 700); return () => clearTimeout(id); /* eslint-disable-next-line */ }, [f]);
++
++  const set = (k, v) => {
++    setError(null); setFiles(null);
++    setF((p) => {
++      const n = { ...p, [k]: v };
++      if (k === 'ru' || k === 'ruCustom') for (const u of ['stdU', 'befU', 'aftU']) n[u] = C.normUnit(n[u], n);
++      if (k === 'type') n.rows = v === 'tx' ? [...p.rows, ...emptyRows(5)].slice(0, 5) : p.rows;
++      return n;
++    });
++  };
++  const setRow = (i, k, v) => { setError(null); setFiles(null); setF((p) => ({ ...p, rows: p.rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)) })); };
++  const unitOpts = C.columnUnits(f);
++  const live = useMemo(() => C.liveRows(f), [f]);
++  const readings = useMemo(() => { try { return C.computeReadings(f); } catch (e) { return null; } }, [f]);
++  const points = useMemo(() => { const a = C.P(f.lrv), b = C.P(f.urv); return a !== null && b !== null && a !== b ? C.testPoints(a, b) : null; }, [f.lrv, f.urv]);
++  const unitName = C.rangeLabel(f);
++
++  const genPoints = (n) => {
++    const c = C.rangeContext(f);
++    const su = C.normUnit(f.stdU, f);
++    setF((p) => ({ ...p, rows: Array.from({ length: n }, (_, i) => ({ s: c ? String(Number(C.idealValue(su, i / (n - 1), c).toFixed(4))) : '', b: '', a: '' })) }));
++  };
++  const field = (key, label, extra = {}) => <Field spec={{ key, label, type: 'text', caps: 'words', ...extra }} values={f} setValue={set} unitsFor={() => ({})} />;
++
++  const create = async () => {
++    setError(null); setFiles(null); setMsg('');
++    let rep; try { rep = C.computeReport(f); } catch (e) { setError(e instanceof InputError ? e.message : 'Could not build the report: ' + e.message); return; }
++    setBusy(true);
++    try {
++      const base = `Cal_Report_${safe(rep.meta.tag)}_${safe(rep.meta.calDate)}`;
++      const pdf = await Print.printToFileAsync({ html: buildHtml(rep), base64: true, width: 595, height: 842 });
++      const xlsxB64 = toBase64(buildXlsx(rep));
++      const pdfPath = FileSystem.cacheDirectory + base + '.pdf', xlsxPath = FileSystem.cacheDirectory + base + '.xlsx';
++      await FileSystem.writeAsStringAsync(pdfPath, pdf.base64, { encoding: FileSystem.EncodingType.Base64 });
++      await FileSystem.writeAsStringAsync(xlsxPath, xlsxB64, { encoding: FileSystem.EncodingType.Base64 });
++      setFiles({ base, pdfPath, xlsxPath, pdfB64: pdf.base64, xlsxB64 });
++    } catch (e) { setError('Could not create the files: ' + (e && e.message ? e.message : 'unknown error')); }
++    setBusy(false);
++  };
++  const share = async (path, mime) => {
++    try { if (!(await Sharing.isAvailableAsync())) { setError('Sharing is not available on this device. Use “Save both to a folder”.'); return; } await Sharing.shareAsync(path, { mimeType: mime, dialogTitle: 'Calibration report' }); }
++    catch (e) { setError('Share failed: ' + e.message); }
++  };
++  const saveFolder = async () => {
++    try {
++      const SAF = FileSystem.StorageAccessFramework, perm = await SAF.requestDirectoryPermissionsAsync();
++      if (!perm.granted) return;
++      const a = await SAF.createFileAsync(perm.directoryUri, files.base, 'application/pdf'); await FileSystem.writeAsStringAsync(a, files.pdfB64, { encoding: FileSystem.EncodingType.Base64 });
++      const b = await SAF.createFileAsync(perm.directoryUri, files.base, XLSX_MIME); await FileSystem.writeAsStringAsync(b, files.xlsxB64, { encoding: FileSystem.EncodingType.Base64 });
++      setMsg('Saved PDF and Excel to the folder you chose.'); setError(null);
++    } catch (e) { setError('Could not save to the folder: ' + e.message); }
++  };
++  const newReport = () => Alert.alert('Start a new report?', 'Technician, engineer, plant and test equipment are kept; everything else is cleared.', [
++    { text: 'Cancel', style: 'cancel' }, { text: 'New report', onPress: () => { const k = blank(); setF({ ...k, tech: f.tech, eng: f.eng, plant: f.plant, testEq: f.testEq }); setFiles(null); setError(null); } }]);
++
++  const tx = f.type !== 'pg';
++  const errText = (e) => (e === null || e === undefined ? null : sg(e));
++  const tolN = C.P(f.tol);
++  const colour = (e) => (e === null || e === undefined ? t.muted : tolN === null ? t.text : Math.abs(e) <= tolN + 1e-9 ? t.green : t.danger);
++
++  return (
++    <Screen header={<Header title="Calibration Report" subtitle="Draft saves automatically" onBack={nav.pop} right={<IconBtn name="file-plus-outline" label="New report" onPress={newReport} />} />}>
++      <Card>
++        <SectionTitle>Calibrating person</SectionTitle>
++        {field('tech', 'Technician name', { placeholder: 'Full name' })}
++        {field('eng', 'Engineer in charge', { placeholder: 'Full name' })}
++      </Card>
++
++      <Card>
++        <SectionTitle>Instrument data</SectionTitle>
++        <View style={{ gap: 8 }}><Text style={{ color: t.muted, fontSize: 13, fontWeight: '600' }}>Instrument type</Text>
++          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
++            <Chip label="Transmitter (5-point)" active={tx} onPress={() => set('type', 'tx')} /><Chip label="Pressure gauge (variable points)" active={!tx} onPress={() => set('type', 'pg')} /></View></View>
++        {field('plant', 'Plant')}{field('section', 'Section (optional)')}{field('service', 'Service (optional)')}
++        {field('tag', 'Inst. tag no.', { caps: 'characters', placeholder: 'e.g. PT-2041' })}
++        <Field spec={{ key: 'lrv', label: 'LRV (0 %)', neg: true, unitKey: 'ru' }} values={f} setValue={set} unitsFor={() => ({ label: unitName, options: C.RANGE_UNITS })} showChips />
++        {f.ru === 'custom' ? field('ruCustom', 'Range unit (type it)', { placeholder: 'e.g. mm/s' }) : null}
++        <Field spec={{ key: 'urv', label: 'URV (100 %)', neg: true, unitKey: 'ru' }} values={f} setValue={set} unitsFor={() => ({ label: unitName, options: C.RANGE_UNITS })} />
++        {field('model', 'Model no.', { caps: 'characters' })}{field('serial', 'Serial no.', { caps: 'characters' })}
++        {field('equip', 'Equipment (optional)')}
++        <Field spec={{ key: 'tol', label: 'Tolerance (optional, ± % of span)', placeholder: 'e.g. 0.25' }} values={f} setValue={set} unitsFor={() => ({})} />
++        <DateField label="Calibration date" value={f.calDate} onChange={(v) => set('calDate', v)} chips={[['Today', () => C.todayText()]]} />
++        <DateField label="Calibration due date" value={f.dueDate} onChange={(v) => set('dueDate', v)} chips={[['+6 months', () => C.addMonths(f.calDate, 6)], ['+1 year', () => C.addMonths(f.calDate, 12)], ['+2 years', () => C.addMonths(f.calDate, 24)]]} />
++        {field('testEq', 'Test equipment', { multiline: true, placeholder: 'Make / model / serial / certificate no.' })}
++      </Card>
++
++      {points ? (
++        <Card>
++          <SectionTitle>5-point test values</SectionTitle>
++          <View style={{ flexDirection: 'row' }}>{['% span', `Apply (${unitName})`, 'mA (4–20)', 'V (1–5)'].map((h) => <Text key={h} style={{ flex: 1, color: t.muted, fontSize: 12, fontWeight: '700' }}>{h}</Text>)}</View>
++          {points.map((p) => <View key={p.pct} style={{ flexDirection: 'row' }}>
++            <Text style={[{ flex: 1, color: t.muted }, mono]}>{p.pct} %</Text><Text style={[{ flex: 1, color: t.text, fontWeight: '700' }, mono]}>{fmt(p.value, 6)}</Text>
++            <Text style={[{ flex: 1, color: t.text }, mono]}>{fmt(p.mA420, 5)}</Text><Text style={[{ flex: 1, color: t.text }, mono]}>{fmt(p.V15, 5)}</Text></View>)}
++        </Card>
++      ) : null}
++
++      <Card>
++        <SectionTitle>Calibration readings</SectionTitle>
++        <UnitRow title="Standard signal unit" value={C.normUnit(f.stdU, f)} options={unitOpts} onPick={(k) => set('stdU', k)} />
++        <UnitRow title="Instrument reading BEFORE adjustment — unit" value={C.normUnit(f.befU, f)} options={unitOpts} onPick={(k) => set('befU', k)} />
++        <UnitRow title="Instrument reading AFTER adjustment — unit" value={C.normUnit(f.aftU, f)} options={unitOpts} onPick={(k) => set('aftU', k)} />
++        <Text style={{ color: t.muted, fontSize: 12.5 }}>{tx ? 'Standard values are pre-filled at 0/25/50/75/100 % (type over them if your applied value differs). Leave “After” empty if no adjustment was made.' : 'Enter each applied point. Use the buttons to create evenly spaced points, then fill the readings.'}</Text>
++        {!tx ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
++          {[5, 6, 11].map((n) => <Chip key={n} label={`${n} points`} onPress={() => genPoints(n)} />)}
++          <Chip label="+ Add point" icon="plus" onPress={() => setF((p) => ({ ...p, rows: [...p.rows, { s: '', b: '', a: '' }] }))} /></View> : null}
++        {f.rows.map((r, i) => {
++          const L = live && live[i], pct = tx ? C.TX_PCTS[i] : null;
++          return (
++            <View key={i} style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.md, padding: 10, gap: 8 }}>
++              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
++                <Text style={{ color: t.text, fontWeight: '700' }}>{tx ? `Point ${i + 1} · ${pct} %` : `Point ${i + 1}`}</Text>
++                {!tx && f.rows.length > 2 ? <IconBtn name="close" size={20} label={`Remove point ${i + 1}`} onPress={() => setF((p) => ({ ...p, rows: p.rows.filter((_, j) => j !== i) }))} /> : null}
++              </View>
++              <View style={{ flexDirection: 'row', gap: 8 }}>
++                <Cell label="Standard" value={r.s} onChange={(v) => setRow(i, 's', v)} placeholder={L && L.ideal !== null ? String(Number(L.ideal.toFixed(4))) : undefined} />
++                <Cell label="Before" value={r.b} onChange={(v) => setRow(i, 'b', v)} />
++                <Cell label="After" value={r.a} onChange={(v) => setRow(i, 'a', v)} />
++              </View>
++              <View style={{ flexDirection: 'row', gap: 16 }}>
++                <Text style={[{ color: colour(L && L.befErr), fontSize: 13, fontWeight: '600' }, mono]}>Err before: {(L && errText(L.befErr)) || '—'}</Text>
++                <Text style={[{ color: colour(L && L.aftErr), fontSize: 13, fontWeight: '600' }, mono]}>Err after: {(L && errText(L.aftErr)) || '—'}</Text>
++              </View>
++            </View>
++          );
++        })}
++      </Card>
++
++      {readings ? (
++        <Card style={{ borderColor: t.green }}>
++          <SectionTitle>Error analysis</SectionTitle>
++          {[['Before adjustment', readings.before], ['After adjustment', readings.after]].map(([title, s]) => s ? (
++            <View key={title} style={{ gap: 6 }}>
++              <Text style={{ color: t.muted, fontWeight: '700', fontSize: 13 }}>{title}</Text>
++              <Text style={{ color: s.pass === null ? t.text : s.pass ? t.green : t.danger, fontWeight: '800', fontSize: 15 }}>Max error {sg(s.maxErr)} (point {s.atN}){s.pass === null ? '' : s.pass ? ' — PASS' : ' — FAIL'}</Text>
++              {s.analysis.types.map((ty, i) => <Text key={i} style={{ color: t.text, fontSize: 13.5, lineHeight: 20 }}>• <Text style={{ fontWeight: '700' }}>{ty.label}.</Text> {ty.text}{ty.hint ? ' ' + ty.hint : ''}</Text>)}
++            </View>) : null)}
++          {readings.before.analysis.notes.map((n, i) => <Text key={i} style={{ color: t.warn, fontSize: 12.5 }}>{n}</Text>)}
++          <Text style={{ color: t.muted, fontSize: 12 }}>Pattern threshold: {readings.before.analysis.threshold.toFixed(3)} % of span ({readings.before.analysis.thresholdFromTolerance ? '50 % of tolerance' : 'default — enter a tolerance to change it'}). Hysteresis is not assessed.</Text>
++        </Card>
++      ) : null}
++
++      {error ? <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ backgroundColor: t.dangerSoft, borderRadius: 16, padding: 14, flexDirection: 'row', gap: 10 }}><Icon name="alert-circle-outline" size={22} color={t.danger} /><Text style={{ color: t.danger, flex: 1 }}>{error}</Text></View> : null}
++
++      <Btn title={busy ? 'Creating…' : 'Create PDF + Excel report'} icon="file-export-outline" onPress={create} disabled={busy} />
++
++      {files ? (
++        <Card style={{ borderColor: t.green }}>
++          <Text style={{ color: t.green, fontWeight: '800' }}>Report ready</Text>
++          <Text selectable style={[{ color: t.muted, fontSize: 12.5 }, mono]}>{files.base}.pdf{'\n'}{files.base}.xlsx</Text>
++          <Btn title="Save both to a folder" icon="folder-download-outline" onPress={saveFolder} />
++          <View style={{ flexDirection: 'row', gap: 8 }}>
++            <Btn title="Share PDF" icon="file-pdf-box" kind="ghost" style={{ flex: 1, paddingHorizontal: 8 }} onPress={() => share(files.pdfPath, 'application/pdf')} />
++            <Btn title="Share Excel" icon="file-excel-outline" kind="ghost" style={{ flex: 1, paddingHorizontal: 8 }} onPress={() => share(files.xlsxPath, XLSX_MIME)} />
++          </View>
++          {msg ? <Text accessibilityLiveRegion="polite" style={{ color: t.green, fontWeight: '600' }}>{msg}</Text> : null}
++        </Card>
++      ) : null}
++    </Screen>
++  );
++}
++
++function DateField({ label, value, onChange, chips }) {
++  const t = useTheme();
++  return (
++    <View style={{ gap: 8 }}>
++      <Text style={{ color: t.muted, fontSize: 13, fontWeight: '600' }}>{label}</Text>
++      <TextInput value={value} onChangeText={(x) => onChange(x.replace(/[^0-9/.\-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="DD/MM/YYYY" placeholderTextColor={t.muted} accessibilityLabel={label}
++        style={[{ backgroundColor: t.bg, borderColor: t.border, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 12, color: t.text, fontSize: 18 }, mono]} />
++      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{chips.map(([l, fn]) => <Chip key={l} label={l} onPress={() => { const v = fn(); if (v) onChange(v); }} />)}</View>
++    </View>
++  );
++}
+diff --git a/src/storage/storage.js b/src/storage/storage.js
+index f219485..b86917f 100644
+--- a/src/storage/storage.js
++++ b/src/storage/storage.js
+@@ -1,7 +1,7 @@
+ import AsyncStorage from '@react-native-async-storage/async-storage';
+ 
+-const KEYS = { history: 'icp:history:v1', saved: 'icp:saved:v1', favs: 'icp:favs:v1', recents: 'icp:recents:v1', settings: 'icp:settings:v1' };
+-export const DEFAULTS = { history: [], saved: [], favs: [], recents: [], settings: { theme: 'dark', sig: 6 } };
++const KEYS = { history: 'icp:history:v1', saved: 'icp:saved:v1', favs: 'icp:favs:v1', recents: 'icp:recents:v1', settings: 'icp:settings:v1', reportDraft: 'icp:reportDraft:v1' };
++export const DEFAULTS = { history: [], saved: [], favs: [], recents: [], settings: { theme: 'dark', sig: 6 }, reportDraft: null };
+ 
+ /** Load one key; never throws. Returns { value, error }. */
+ export async function load(name) {
+diff --git a/tests/calibration.test.js b/tests/calibration.test.js
+new file mode 100644
+index 0000000..74ad765
+--- /dev/null
++++ b/tests/calibration.test.js
+@@ -0,0 +1,84 @@
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const zlib = require('node:zlib');
++const C = require('../src/formulas/calibration');
++const { InputError } = require('../src/utils/validate');
++const { buildXlsx } = require('../src/report/xlsx');
++const { buildHtml } = require('../src/report/html');
++const { crc32, toBase64 } = require('../src/report/zip');
++
++const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} !≈ ${b}`);
++const base = () => ({ type: 'tx', tech: 'A B', eng: 'C D', plant: 'P1', section: '', service: '', tag: 'PT-1', lrv: '0', urv: '100', ru: 'bar', ruCustom: '', model: 'M1', serial: 'S1', equip: '', tol: '0.5',
++  calDate: '05/12/2026', dueDate: '05/12/2027', testEq: 'DPI620', stdU: 'range', befU: 'range', aftU: 'range', rows: Array.from({ length: 5 }, () => ({ s: '', b: '', a: '' })) });
++const withB = (bs, over = {}) => ({ ...base(), ...over, rows: bs.map((b) => ({ s: '', b: String(b), a: '' })) });
++const ids = (r) => r.before.analysis.types.map((t) => t.id).join('+');
++
++test('5-point test values', () => {
++  const p = C.testPoints(0, 10); assert.deepEqual(p.map((x) => x.pct), [0, 25, 50, 75, 100]); near(p[2].value, 5); near(p[1].mA420, 8); near(p[3].V15, 4);
++  near(C.testPoints(-50, 150)[1].value, 0);
++  assert.equal(C.previewFor({ lrv: '', urv: '10' }), null); assert.equal(C.previewFor({ lrv: '5', urv: '5' }), null);
++  const pv = C.previewFor({ lrv: '0', urv: '10', unit: 'bar' }, { signal: '4-20' }); assert.equal(pv.rows.length, 5); assert.deepEqual(pv.rows[2], ['50 %', '5', '12']);
++  assert.equal(C.previewFor({ lrv: '0', urv: '10' }, { signal: '0-20' }).rows[1][2], '5');
++});
++test('errors in % of span with unit conversion', () => {
++  const r = C.computeReadings(withB([0.5, 25.5, 50.5, 75.5, 100.5])); r.rows.forEach((x) => near(x.befErr, 0.5));
++  const m = C.computeReadings(withB([4.08, 8, 12, 16, 20], { befU: 'mA420', urv: '100' })); near(m.rows[0].befErr, 0.5); near(m.rows[1].befErr, 0);
++  const k = C.computeReadings({ ...base(), stdU: 'kPa', rows: [0, 25, 50, 75, 100].map((p) => ({ s: String(p * 100), b: String(p), a: '' })) }); // 0–100 bar range: 2500 kPa = 25 bar = 25 %
++  near(k.rows[1].stdPct, 25, 1e-9); near(k.rows[4].befErr, 0, 1e-9);
++});
++test('error types: zero, span, linearity, none, combined', () => {
++  assert.equal(ids(C.computeReadings(withB([0.8, 25.8, 50.8, 75.8, 100.8]))), 'zero');
++  assert.equal(ids(C.computeReadings(withB([0, 25.75, 51.5, 77.25, 103]))), 'span');
++  assert.equal(ids(C.computeReadings(withB([0, 25.8, 50.9, 75.8, 100]))), 'linearity');
++  assert.equal(ids(C.computeReadings(withB([1, 26.5, 52, 77.5, 103]))), 'zero+span');
++  assert.equal(ids(C.computeReadings(withB([0.05, 25.02, 49.98, 75, 100.04]))), 'none');
++  const z = C.computeReadings(withB([-0.8, 24.2, 49.2, 74.2, 99.2])).before.analysis; assert.ok(z.zero < -0.7); assert.ok(/reads low/.test(z.types[0].text));
++  const l = C.computeReadings(withB([0, 24.5, 49.2, 74.5, 100])).before.analysis; assert.ok(l.linearity.r < 0); assert.ok(/reads low/.test(l.types[0].text));
++  const cmb = C.analyseErrors([{ x: 0, e: 0.1 }, { x: 50, e: 0.1 }, { x: 100, e: 0.1 }, { x: 25, e: 0.1 }], null); assert.equal(cmb.types[0].id, 'none'); // below default threshold
++});
++test('tolerance pass/fail and before/after', () => {
++  const inp = withB([0.8, 25.8, 50.8, 75.8, 100.8]); inp.rows.forEach((r, i) => { r.a = String([0, 25, 50, 75, 100][i] + 0.1); });
++  const r = C.computeReadings(inp); assert.equal(r.before.pass, false); assert.equal(r.after.pass, true); near(r.after.maxErr, 0.1, 1e-9);
++  assert.equal(C.computeReadings(withB([0, 25, 50, 75, 100], { tol: '' })).before.pass, null);
++  inp.rows[2].a = ''; assert.throws(() => C.computeReadings(inp), (e) => e instanceof InputError && /every point/.test(e.message));
++});
++test('variable-point gauge', () => {
++  const inp = { ...base(), type: 'pg', urv: '10', ru: 'kgcm2', rows: [{ s: '0', b: '0.05', a: '' }, { s: '2', b: '2.05', a: '' }, { s: '4', b: '4.1', a: '' }, { s: '', b: '', a: '' }, { s: '6', b: '6.1', a: '' }, { s: '10', b: '10.2', a: '' }] };
++  const r = C.computeReadings(inp); assert.equal(r.rows.length, 5); near(r.rows[1].stdPct, 20); near(r.rows[1].befErr, 0.5, 1e-9); near(r.rows[4].befErr, 2, 1e-9);
++  assert.throws(() => C.computeReadings({ ...inp, rows: [{ s: '1', b: '', a: '' }, { s: '2', b: '2', a: '' }] }), /before adjustment/);
++  assert.throws(() => C.computeReadings({ ...inp, rows: [{ s: '1', b: '1', a: '' }] }), /at least two/);
++  assert.throws(() => C.computeReadings({ ...inp, rows: [{ s: '', b: '1', a: '' }, { s: '2', b: '2', a: '' }] }), /standard signal/);
++});
++test('validation', () => {
++  const ok = withB([0, 25, 50, 75, 100]); assert.doesNotThrow(() => C.computeReport(ok));
++  for (const [k, re] of [['tech', /Technician/], ['eng', /Engineer/], ['plant', /Plant/], ['tag', /tag/], ['model', /Model/], ['serial', /Serial/], ['testEq', /Test equipment/]]) assert.throws(() => C.computeReport({ ...ok, [k]: '  ' }), re);
++  assert.throws(() => C.computeReport({ ...ok, dueDate: '04/12/2026' }), /on or after/); assert.throws(() => C.computeReport({ ...ok, calDate: '31/02/2026' }), /real calendar/); assert.throws(() => C.computeReport({ ...ok, calDate: '2026-12-05' }), /DD\/MM\/YYYY/);
++  assert.throws(() => C.computeReport({ ...ok, lrv: '5', urv: '5' }), /differ/); assert.throws(() => C.computeReport({ ...ok, lrv: '' }), /LRV/); assert.throws(() => C.computeReport({ ...ok, tol: '-1' }), /greater than 0/);
++  assert.throws(() => C.computeReport({ ...ok, ru: 'custom', ruCustom: ' ' }), /range unit/);
++  assert.doesNotThrow(() => C.computeReport({ ...ok, section: '', service: '', equip: '', tol: '' }));
++});
++test('dates', () => {
++  assert.equal(C.addMonths('31/08/2026', 6), '28/02/2027'); assert.equal(C.addMonths('05/12/2026', 12), '05/12/2027'); assert.equal(C.addMonths('xx', 6), '');
++  assert.equal(C.todayText(new Date(2026, 11, 8)), '08/12/2026');
++});
++test('unit lists adapt to the range unit', () => {
++  assert.ok(C.columnUnits({ ru: 'bar' }).some(([k]) => k === 'psi')); assert.ok(!C.columnUnits({ ru: 'degC' }).some(([k]) => k === 'psi'));
++  assert.equal(C.normUnit('psi', { ru: 'degC' }), 'range'); assert.equal(C.rangeLabel({ ru: 'custom', ruCustom: 'mm/s' }), 'mm/s');
++});
++test('xlsx is a valid zip with correct CRCs and escaped content', () => {
++  const inp = withB([0, 25, 50, 75, 100], { service: 'A & <B> "q"' }); const rep = C.computeReport(inp); const z = Buffer.from(buildXlsx(rep));
++  assert.equal(z.readUInt32LE(0), 0x04034b50); const eocd = z.length - 22; assert.equal(z.readUInt32LE(eocd), 0x06054b50);
++  const n = z.readUInt16LE(eocd + 10), cd = z.readUInt32LE(eocd + 16); assert.equal(n, 6); let p = cd; const names = [];
++  for (let i = 0; i < n; i++) {
++    const crc = z.readUInt32LE(p + 16), size = z.readUInt32LE(p + 20), nl = z.readUInt16LE(p + 28), off = z.readUInt32LE(p + 42), name = z.slice(p + 46, p + 46 + nl).toString(); names.push(name);
++    const ln = z.readUInt16LE(off + 26), data = z.slice(off + 30 + ln + 0, off + 30 + nl + size); assert.equal(zlib.crc32 ? zlib.crc32(data) : crc32(data), crc, name); assert.equal(crc32(data), crc);
++    if (name === 'xl/worksheets/sheet1.xml') { const x = data.toString(); assert.ok(x.includes('A &amp; &lt;B&gt; &quot;q&quot;')); assert.ok(x.includes('PT-1')); }
++    p += 46 + nl;
++  }
++  assert.ok(names.includes('xl/workbook.xml') && names.includes('[Content_Types].xml'));
++});
++test('html + base64 helpers', () => {
++  const rep = C.computeReport(withB([0, 25, 50, 75, 100], { plant: '<script>x</script>' })); const h = buildHtml(rep);
++  assert.ok(!h.includes('<script>x') && h.includes('&lt;script&gt;')); assert.ok(h.includes('CALIBRATION REPORT'));
++  for (const s of ['', 'a', 'ab', 'abc', 'abcd', 'héllo ✓']) assert.equal(toBase64(Buffer.from(s)), Buffer.from(s).toString('base64'));
++});
+-- 
+2.43.0
+
